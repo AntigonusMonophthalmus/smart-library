@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Smart Local Library</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { 
+        font-family: system-ui, -apple-system, sans-serif; 
+        background-color: #f8f9fa; 
+        color: #333; 
+        margin: 0; 
+        display: flex; 
+        height: 100vh; 
+        overflow: hidden;
+      }
+      
+      /* Sidebar Styles */
+      .sidebar {
+        width: 300px;
+        background-color: #2c3e50;
+        color: #ecf0f1;
+        display: flex;
+        flex-direction: column;
+        border-right: 1px solid #34495e;
+      }
+      .sidebar-header {
+        padding: 1.5rem;
+        border-bottom: 1px solid #34495e;
+        text-align: center;
+      }
+      .sidebar-header h2 { margin: 0; font-size: 1.2rem; }
+      .book-list {
+        flex: 1;
+        overflow-y: auto;
+        padding: 1rem;
+      }
+      .book-list-item {
+        padding: 0.75rem;
+        margin-bottom: 0.5rem;
+        background: #34495e;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: background 0.2s;
+      }
+      .book-list-item:hover { background: #415b76; }
+      .book-list-item h4 { margin: 0 0 0.25rem 0; font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .book-list-item p { margin: 0; font-size: 0.8rem; color: #bdc3c7; }
+      .empty-sidebar { text-align: center; color: #95a5a6; padding: 2rem 1rem; font-size: 0.9rem; }
+
+      /* Main Content Styles */
+      .main-content {
+        flex: 1;
+        padding: 2rem;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+      }
+      .controls { display: flex; gap: 10px; margin-bottom: 1rem; flex-wrap: wrap; }
+      input { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; min-width: 200px; }
+      button { padding: 10px 20px; background-color: #3498db; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 600; transition: background 0.2s; white-space: nowrap; }
+      button:hover { background-color: #2980b9; }
+      button:disabled { background-color: #bdc3c7; cursor: not-allowed; }
+      .btn-index { background-color: #27ae60; }
+      .btn-index:hover { background-color: #219150; }
+      
+      #results, #search-results { display: grid; gap: 1rem; margin-top: 1rem; }
+      .search-result-card { padding: 1rem; background: #fff; border-radius: 8px; border-left: 4px solid #f39c12; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+      .search-result-card h3 { margin: 0 0 0.5rem 0; color: #2c3e50; }
+      .search-result-card mark { background-color: #ffe082; padding: 0 2px; border-radius: 2px; font-weight: bold; }
+      .search-result-card p { margin: 0; color: #555; font-size: 0.9rem; line-height: 1.5; }
+      .empty-state { text-align: center; color: #7f8c8d; padding: 2rem; }
+      .section-divider { border-top: 2px solid #eee; margin: 1.5rem 0; padding-top: 1.5rem; }
+
+      /* Progress Bar */
+      #progress-container { display: none; margin-top: 1rem; padding: 1rem; background: #e8f5e9; border-radius: 8px; border-left: 4px solid #4caf50; }
+      #progress-bar-wrapper { width: 100%; height: 24px; background: #c8e6c9; border-radius: 12px; overflow: hidden; margin-top: 0.5rem; }
+      #progress-bar { height: 100%; background: linear-gradient(90deg, #4caf50, #66bb6a); width: 0%; transition: width 0.3s ease; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 0.85rem; }
+      #progress-text { margin-top: 0.5rem; font-size: 0.9rem; color: #2e7d32; }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/@tauri-apps/api@2.0.0/dist/index.umd.min.js"></script>
+  </head>
+  <body>
+    <!-- LEFT SIDEBAR -->
+    <div class="sidebar">
+      <div class="sidebar-header">
+        <h2>📚 My Library</h2>
+      </div>
+      <div class="book-list" id="sidebar-book-list">
+        <div class="empty-sidebar">Loading library...</div>
+      </div>
+    </div>
+
+    <!-- MAIN CONTENT -->
+    <div class="main-content">
+      <h1 style="margin-top: 0; color: #2c3e50;">Smart Local Library</h1>
+      
+      <div class="controls">
+        <input type="text" id="folder-path" value="C:\Users\kalus\Documents\Books" placeholder="Path to your ebooks folder">
+        <button id="select-folder-btn" style="background-color: #95a5a6;">📁 Select Folder</button>
+        <button id="scan-btn">Scan Library</button>
+        <button id="index-btn" class="btn-index">Build Search Index</button>
+      </div>
+
+      <div id="progress-container">
+        <div id="progress-bar-wrapper">
+          <div id="progress-bar">0%</div>
+        </div>
+        <div id="progress-text">Preparing...</div>
+      </div>
+
+      <div class="section-divider"></div>
+      
+      <div class="controls">
+        <input type="text" id="search-input" placeholder="Search across all indexed books...">
+        <button id="search-btn">Search</button>
+      </div>
+
+      <div id="search-results">
+        <div class="empty-state">Type a query above and press Enter or click Search.</div>
+      </div>
+    </div>
+
+    <script>
+      const { invoke } = window.__TAURI__.core;
+
+      const scanBtn = document.getElementById('scan-btn');
+      const indexBtn = document.getElementById('index-btn');
+      const searchBtn = document.getElementById('search-btn');
+      const pathInput = document.getElementById('folder-path');
+      const searchInput = document.getElementById('search-input');
+      const searchResultsDiv = document.getElementById('search-results');
+      const selectFolderBtn = document.getElementById('select-folder-btn');
+      const sidebarBookList = document.getElementById('sidebar-book-list');
+
+      function escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[char]));
+      }
+
+      // 1. Load Indexed Books into Sidebar on Startup
+      async function loadSidebar() {
+        try {
+          const books = await invoke('get_indexed_books');
+          sidebarBookList.innerHTML = '';
+          
+          if (books.length === 0) {
+            sidebarBookList.innerHTML = '<div class="empty-sidebar">No books indexed yet.<br>Use "Build Search Index" to add books.</div>';
+            return;
+          }
+
+          books.forEach(book => {
+            const isPdf = book.path.toLowerCase().endsWith('.pdf');
+            const formatBadge = isPdf ? '📕 PDF' : '📗 EPUB';
+            
+            const item = document.createElement('div');
+            item.className = 'book-list-item';
+            item.innerHTML = `
+              <h4>${escapeHtml(book.title)}</h4>
+              <p>${escapeHtml(book.author)} • ${formatBadge}</p>
+            `;
+            // Clicking a book in the sidebar opens it directly
+            item.addEventListener('click', async () => {
+              try {
+                await invoke('open_book', { path: book.path });
+              } catch (error) {
+                alert(`Failed to open book: ${error}`);
+              }
+            });
+            sidebarBookList.appendChild(item);
+          });
+        } catch (error) {
+          sidebarBookList.innerHTML = `<div class="empty-sidebar" style="color: #e74c3c;">Failed to load library.</div>`;
+        }
+      }
+
+      // Call on load
+      loadSidebar();
+
+      // 2. Select Folder
+      selectFolderBtn.addEventListener('click', async () => {
+        try {
+          const selectedPath = await invoke('select_folder');
+          if (selectedPath) pathInput.value = selectedPath;
+        } catch (error) {
+          console.error("Failed to open folder dialog:", error);
+        }
+      });
+
+      // 3. Scan Library (Metadata only)
+      scanBtn.addEventListener('click', async () => {
+        const path = pathInput.value.trim();
+        if (!path) return alert("Please enter a valid folder path.");
+        
+        scanBtn.disabled = true; scanBtn.textContent = 'Scanning...';
+        try {
+          const books = await invoke('scan_library', { folderPath: path });
+          alert(`Found ${books.length} books in folder. Click "Build Search Index" to make them searchable!`);
+        } catch (error) {
+          alert(`Error: ${error}`);
+        } finally {
+          scanBtn.disabled = false; scanBtn.textContent = 'Scan Library';
+        }
+      });
+
+      // 4. Build Search Index
+      indexBtn.addEventListener('click', async () => {
+        const path = pathInput.value.trim();
+        if (!path) return alert("Please enter a valid folder path.");
+        
+        indexBtn.disabled = true; indexBtn.textContent = 'Indexing...';
+        
+        const progressContainer = document.getElementById('progress-container');
+        const progressBar = document.getElementById('progress-bar');
+        const progressText = document.getElementById('progress-text');
+        
+        progressContainer.style.display = 'block';
+        progressBar.style.width = '0%';
+        progressBar.textContent = '0%';
+        progressText.textContent = 'Starting...';
+
+        const unlisten = await window.__TAURI__.event.listen('indexing-progress', (event) => {
+          const { current, total, file_name } = event.payload;
+          const percent = Math.round((current / total) * 100);
+          progressBar.style.width = percent + '%';
+          progressBar.textContent = percent + '%';
+          progressText.textContent = `Processing ${current}/${total}: ${file_name}`;
+        });
+
+        try {
+          const message = await invoke('build_search_index', { folderPath: path });
+          progressText.textContent = `✅ ${message}`;
+          progressBar.style.width = '100%';
+          progressBar.textContent = '100%';
+          
+          // Refresh the sidebar with the newly indexed books!
+          await loadSidebar();
+          
+          setTimeout(() => { progressContainer.style.display = 'none'; }, 3000);
+        } catch (error) {
+          progressText.textContent = `❌ Indexing Error: ${error}`;
+          progressText.style.color = '#c62828';
+        } finally {
+          indexBtn.disabled = false; indexBtn.textContent = 'Build Search Index';
+          unlisten();
+        }
+      });
+
+      // 5. Search
+      searchInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') searchBtn.click();
+      });
+
+      searchBtn.addEventListener('click', async () => {
+        const query = searchInput.value.trim();
+        if (!query) return;
+
+        searchBtn.disabled = true; searchBtn.textContent = 'Searching...';
+        searchResultsDiv.innerHTML = '<div class="empty-state">⏳ Searching database...</div>';
+
+        try {
+          const results = await invoke('search_library', { query });
+          searchResultsDiv.innerHTML = '';
+          
+          if (results.length === 0) {
+            searchResultsDiv.innerHTML = '<div class="empty-state">No matches found.</div>';
+          } else {
+            results.forEach(res => {
+              const card = document.createElement('div');
+              card.className = 'search-result-card';
+              const pageInfo = res.page_num > 0 ? `<span style="background:#e74c3c; color:white; padding:2px 6px; border-radius:4px; font-size:0.75rem; font-weight:bold; margin-left:8px;">Page ${res.page_num}</span>` : '';
+
+              card.innerHTML = `
+                <h3>${escapeHtml(res.title)} ${pageInfo} <span style="font-size:0.8rem; font-weight:normal; color:#666;">by ${escapeHtml(res.author)}</span></h3>
+                <p>${res.snippet}</p>
+                <button class="open-book-btn" data-path="${escapeHtml(res.path)}" style="
+                  margin-top: 0.75rem; padding: 6px 12px; background-color: #2c3e50; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 0.85rem; font-weight: 600;
+                ">Open Book</button>
+              `;
+              searchResultsDiv.appendChild(card);
+            });
+          }
+        } catch (error) {
+          searchResultsDiv.innerHTML = `<div class="empty-state" style="color: red;">❌ Search Error: ${error}</div>`;
+        } finally {
+          searchBtn.disabled = false; searchBtn.textContent = 'Search';
+        }
+      });
+
+      // 6. Open Book
+      searchResultsDiv.addEventListener('click', async (event) => {
+        const button = event.target.closest('.open-book-btn');
+        if (!button) return;
+        try { await invoke('open_book', { path: button.dataset.path }); } 
+        catch (error) { alert(`Failed to open book: ${error}`); }
+      });
+    </script>
+  </body>
+</html>
